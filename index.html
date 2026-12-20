@@ -554,7 +554,15 @@ details{padding:14px 0;font-size:13px;color:var(--muted)}
 .unit .pct.started{color:var(--text)}
 .unit .pct:has(small){flex-direction:column;gap:1px}
 .unit .pct small{color:var(--warm);font-size:10px;font-weight:500}
-.unit .pct.ready{padding-inline:3px}
+.unit .pct.ready{
+ padding-inline:3px;
+ background:color-mix(in srgb,var(--accent) 10%,var(--pane));
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,var(--edge))
+}
+.unit .pct.ready:is(:hover,:focus-visible){
+ background:color-mix(in srgb,var(--accent) 21%,var(--pane));
+ box-shadow:inset 0 0 0 1px var(--accent)
+}
 .unit .pct.ready svg{width:12px;height:12px;stroke-width:2.5}
 
 #results .unit img{width:var(--portrait);height:var(--portrait);border-radius:clamp(4px,calc(var(--portrait) * .18),13px)}
@@ -1679,6 +1687,16 @@ function unitCard(u,view){
 }
 
 ;
+function craftLabel(u,plan){
+ const costs=Object.entries(plan.used).map(([id,count])=>
+   (state.names[id]||idx.get(+id).name)+' ×'+count)
+ if(plan.wispsUsed)costs.push('선택위습 ×'+plan.wispsUsed)
+ const tip=costs.length?'누르면 '+costs.join(', ')+' 차감':'현재 계산 설정에서 차감할 재료 없음'
+ return (state.names[u.id]||u.name)+' · 재료 충족률 100% · 1기 즉시 조합\n'+tip+
+   '\n최하위 재료 환산 '+plan.collected+' / '+plan.total
+}
+
+;
 function unitAddButton(u,content,cls){
  const label=grade(u)+' '+nameOf(u)+' 보유 1 추가'
  return '<button type="button" class="'+cls+'" data-action="inc:'+u.id+'" aria-label="'+label+'" title="클릭으로 1 추가 · Shift 클릭 또는 우클릭으로 1 감소&#10;'+hintOf(u)+'">'+content+'</button>'
@@ -1700,13 +1718,14 @@ function unitDetails(u,view){
 function unitProgress(u,plan){
  const action='info:'+u.id
  if(!plan)return button(action,'정보','',u.name+' 정보','pct')
+ if(plan.canMix)return button('craft:'+u.id,'100%','check',craftLabel(u,plan),'pct ready')
  const missing=plan.total-plan.collected
  const percent=plan.exactProgress>0&&plan.progress===0?'1% 미만':plan.progress+'%'
- const status=plan.canMix?'조합 가능':missing+'개 부족'
+ const status=missing+'개 부족'
  const title=(state.names[u.id]||u.name)+' · 재료 충족률 '+percent+' · '+status+
    '\n최하위 재료 환산 '+plan.collected+' / '+plan.total+' · 클릭하여 조합 정보 보기'
- const note=!plan.canMix&&state.limit&&missing<=state.limit?'<small>'+status+'</small>':''
- return button(action,percent+note,plan.canMix?'check':'',title,'pct'+(plan.canMix?' ready':plan.collected?' started':''))
+ const note=state.limit&&missing<=state.limit?'<small>'+status+'</small>':''
+ return button(action,percent+note,'',title,'pct'+(plan.collected?' started':''))
 }
 
 ;
@@ -1956,6 +1975,7 @@ function undo(){
 function craft(id){
  const u=idx.get(id),amount=id===target?qty:1
  if(!hasRecipe(u))return
+ if((bag[id]||0)+amount>9999)return toast('보유 한도 9,999기를 초과해 조합하지 않았습니다.')
  const p=compute(id,amount)
  if(!p.canMix){
    if(!state.showMissing)return toast('재료가 부족합니다. 부족 재료를 확인하세요.')
@@ -1964,10 +1984,10 @@ function craft(id){
    return
  }
  checkpoint()
+ const remainingWisps=(bag[0]||0)-p.wispsUsed
  bag=p.remaining
  for(const k in bag)if(!bag[k])delete bag[k]
- if(p.wispsUsed)bag[0]-=p.wispsUsed
- if(!bag[0])delete bag[0]
+ if(remainingWisps>0)bag[0]=remainingWisps
  bag[id]=(bag[id]||0)+amount
  state.made[id]=(state.made[id]||0)+amount
  state.distortions+=p.distortionsAdded
@@ -2012,7 +2032,7 @@ function config(){
  const numbers=Object.entries({distortions:'이미 조합한 왜곡 유닛 수',threshold:'목록에서 숨길 달성률 미만 (%)',limit:'부족 수량이 이 값 이하면 목록에 표시'}).map(([k,v])=>'<label class="setting">'+v+'<input type="number" min="0" max="'+(k==='threshold'?100:999)+'" data-pref="'+k+'" value="'+state[k]+'"></label>').join('')
  const moving=Object.keys(movedGrades).map(k=>'<label class="setting">'+nameOf(idx.get(+k))+' → '+movedGrades[k]+'<input type="checkbox" data-move="'+k+'" '+(state.etcMoved.includes(+k)?'checked':'')+'></label>').join('')
  const shortcutEntry='<div class="shortcutEntry"><div><b>키보드 단축키</b><p class="sub">키 지정 · 변경 · 해제 · 초기화</p></div>'+button('shortcuts','단축키 설정','settings','단축키 설정','solid')+'</div>'
- show('설정 및 단축키',shortcutEntry+checks+numbers+'<details><summary>기타 유닛을 원래 등급으로 이동</summary>'+moving+'</details><h3>목록과 조합 트리</h3><p>유닛 목록에서 초상화나 이름을 누르면 보유량이 1 늘어납니다. 휴대폰에서는 − 버튼을 누르면 1 줄어듭니다. PC에서는 Shift를 누른 채 클릭하거나 우클릭하세요. 별표 왼쪽의 조합트리 버튼으로 전체 재료를 확인하세요.</p><p>트리에서 초상화를 누르면 그 유닛의 트리가 열립니다. ⓘ 버튼으로 보유량을 편집하고 조합할 수 있습니다. 배경을 끌어 이동하고 하단의 −, ＋ 버튼이나 Ctrl + 휠로 배율을 조절하세요.</p><p>달성률은 최하위 재료 수량으로 환산한 보유 비율입니다. 기타 재료는 이름에 표기된 수량을 한 묶음으로 계산합니다. 원본 도우미의 로그인과 패 효과 요약 등은 원본에서 이용하세요.</p>','config')
+ show('설정 및 단축키',shortcutEntry+checks+numbers+'<details><summary>기타 유닛을 원래 등급으로 이동</summary>'+moving+'</details><h3>목록과 조합 트리</h3><p>유닛 목록에서 초상화나 이름을 누르면 보유량이 1 늘어납니다. 휴대폰에서는 − 버튼을 누르면 1 줄어듭니다. PC에서는 Shift를 누른 채 클릭하거나 우클릭하세요.</p><p>100% 버튼을 누르면 필요한 하위 유닛과 재료를 차감하고 해당 유닛 1기를 조합합니다. 100% 미만에서는 재료 정보가 열립니다. 조합 전으로 돌아가려면 보유 패널에서 되돌리기를 누르세요. 별표 왼쪽의 조합트리 버튼으로 전체 재료를 확인하세요.</p><p>트리에서 초상화를 누르면 그 유닛의 트리가 열립니다. ⓘ 버튼으로 보유량을 편집하고 조합할 수 있습니다. 배경을 끌어 이동하고 하단의 −, ＋ 버튼이나 Ctrl + 휠로 배율을 조절하세요.</p><p>달성률은 최하위 재료 수량으로 환산한 보유 비율입니다. 기타 재료는 이름에 표기된 수량을 한 묶음으로 계산합니다. 원본 도우미의 로그인과 패 효과 요약 등은 원본에서 이용하세요.</p>','config')
  modal.scrollTop=0
 }
 
